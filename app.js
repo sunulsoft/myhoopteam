@@ -1,7 +1,7 @@
 /* 나의 농구팀 — 화면 코드 (데이터는 data.js 의 Api 로만 주고받는다) */
 (function () {
   'use strict';
-  const VERSION = '0.9.6';
+  const VERSION = '0.10.0';
   const PRIVACY_URL = 'privacy.html';
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -256,19 +256,58 @@
   }
   /* 농구하는 날: 하루씩 테두리 상자로 나눠 그린다 (머리줄 = 몇 번째 날 · 요일 · 이번 주 날짜) */
   const dayHd = (weekday) => { const v = U.dayView({ weekday: +weekday }); return '<b>' + Api.WEEKDAYS[+weekday] + '요일</b><span class="day-date">이번 주 ' + esc(v.title) + '</span>'; };
-  function dayRowsHtml(days) {
-    if (!days.length) return '<p class="empty">농구하는 날이 없습니다. 아래 + 요일 추가를 누르세요.</p>';
-    return days.map((d, i) => '<div class="day-box" data-day-row="' + i + '"><div class="day-hd"><span class="day-no">' + (i + 1) + '</span><span class="day-when">' + dayHd(d.weekday) + '</span>' +
+  /* 농구하는 날과 회식·행사를 월~일 순으로 묶는다. 같은 요일의 회식·행사는 그 농구 날 아래(evs)에, 농구가 없는 요일이면 혼자(day 없음) */
+  function planOf(days, events) {
+    const out = days.map((d) => ({ day: d, wd: +d.weekday, evs: [] }));
+    (events || []).forEach((e) => {
+      let p = out.filter((x) => x.wd === +e.weekday).pop();
+      if (!p) { p = { day: null, wd: +e.weekday, evs: [] }; out.push(p); }
+      p.evs.push(e);
+    });
+    return out.sort((a, b) => ((a.wd + 6) % 7) - ((b.wd + 6) % 7));
+  }
+  const evTag = (kind) => '<span class="ev-tag' + (kind === '행사' ? ' k2' : '') + '">' + esc(kind) + '</span>';
+  const evWhen = (weekday, date) => { const p = U.evDate(+weekday, date).split('-'); return (+p[1]) + '/' + (+p[2]) + '(' + Api.WEEKDAYS[+weekday] + ') 하루만 · 그 주가 지나면 자동으로 빠집니다'; };
+  /* 관리 탭의 회식·행사 한 칸. sub = 농구 날 상자 안 (요일은 그 농구 날을 따른다) */
+  function evRowHtml(e, sub) {
+    return '<div class="ev-edit" data-ev-row><div class="day-hd"><select class="in" style="width:auto" data-e="kind" aria-label="종류">' + Api.EVENT_KINDS.map((k) => '<option' + (e.kind === k ? ' selected' : '') + '>' + k + '</option>').join('') + '</select>' +
+      '<input class="in grow" data-e="name" maxlength="20" placeholder="이름 (선택, 예: 망년회)" value="' + esc(e.name || '') + '"><button class="btn gray sm" data-act="evDel" aria-label="이 모임 지우기">✕ 지우기</button></div>' +
+      '<div class="row">' + (sub ? '' : '<select class="in" style="width:auto" data-e="weekday" aria-label="요일">' + Api.WEEKDAYS.map((w, k) => '<option value="' + k + '"' + (+e.weekday === k ? ' selected' : '') + '>' + w + '요일</option>').join('') + '</select>') +
+      '<input class="in grow" data-e="place" maxlength="40" placeholder="장소 (예: 식당 이름)" value="' + esc(e.place || '') + '"></div>' +
+      '<div class="row mt8"><input class="in" style="flex:1 1 0;min-width:0;width:auto" data-e="time" type="time" aria-label="모임 시작 시간" value="' + esc(e.time || '') + '"><span class="muted">~</span>' +
+      '<input class="in" style="flex:1 1 0;min-width:0;width:auto" data-e="end" type="time" aria-label="모임 끝나는 시간" value="' + esc(e.end || '') + '"></div>' +
+      '<input class="in mt8" data-e="desc" maxlength="200" placeholder="안내 (선택, 예: 회비 2만 원)" value="' + esc(e.desc || '') + '">' +
+      '<p class="muted mt8" data-e-when>' + esc(evWhen(e.weekday, e.date)) + '</p>' +
+      '<input type="hidden" data-e="id" value="' + esc(e.id || '') + '"><input type="hidden" data-e="date" value="' + esc(e.date || '') + '"></div>';
+  }
+  /* events 를 주면(관리 탭) 회식·행사도 함께 고친다. 안 주면(팀 만들기) 농구하는 날만 */
+  function dayRowsHtml(days, events) {
+    if (!days.length && !(events && events.length)) return '<p class="empty">농구하는 날이 없습니다. 아래 + 요일 추가를 누르세요.</p>';
+    if (!events) return days.map((d, i) => dayRowHtml(d, i, '')).join('');
+    let i = 0;
+    return planOf(days, events).map((p) => (p.day
+      ? dayRowHtml(p.day, i++, p.evs.map((e) => evRowHtml(e, true)).join('') + '<button class="btn line sm mt8" data-act="evAdd">+ 이 날 회식·행사 추가</button>')
+      : p.evs.map((e) => '<div class="day-box ev-only">' + evRowHtml(e, false) + '</div>').join(''))).join('');
+  }
+  function dayRowHtml(d, i, extra) {
+    return '<div class="day-box" data-day-row="' + i + '"><div class="day-hd"><span class="day-no">' + (i + 1) + '</span><span class="day-when">' + dayHd(d.weekday) + '</span>' +
       '<button class="btn gray sm" data-act="dayDel" data-i="' + i + '" aria-label="이 날 지우기">✕ 지우기</button></div>' +
       '<div class="row"><select class="in" style="width:auto" data-k="weekday">' + Api.WEEKDAYS.map((w, k) => '<option value="' + k + '"' + (+d.weekday === k ? ' selected' : '') + '>' + w + '요일</option>').join('') + '</select>' +
       '<input class="in grow" data-k="place" placeholder="장소 (예: 남산체육관)" value="' + esc(d.place || '') + '"></div>' +
       '<div class="row mt8"><input class="in" style="flex:1 1 0;min-width:0;width:auto" data-k="time" type="time" aria-label="시작 시간" value="' + esc(d.time || '') + '"><span class="muted">~</span>' +
       '<input class="in" style="flex:1 1 0;min-width:0;width:auto" data-k="end" type="time" aria-label="끝나는 시간" value="' + esc(d.end || '') + '"></div>' +
-      '<input type="hidden" data-k="id" value="' + esc(d.id || '') + '"></div>').join('');
+      '<input type="hidden" data-k="id" value="' + esc(d.id || '') + '">' + extra + '</div>';
   }
   function readDays(root) {
     return [...root.querySelectorAll('[data-day-row]')].map((r) => ({ id: r.querySelector('[data-k=id]').value || undefined, weekday: +r.querySelector('[data-k=weekday]').value, time: r.querySelector('[data-k=time]').value, end: r.querySelector('[data-k=end]').value, place: r.querySelector('[data-k=place]').value }));
   }
+  function readEvents(root) {
+    return [...root.querySelectorAll('[data-ev-row]')].map((r) => {
+      const v = (k) => { const el = r.querySelector('[data-e=' + k + ']'); return el ? el.value : ''; }, day = r.closest('[data-day-row]');
+      return { id: v('id') || undefined, kind: v('kind'), name: v('name'), weekday: +(day ? day.querySelector('[data-k=weekday]').value : v('weekday')), date: v('date'), time: v('time'), end: v('end'), place: v('place'), desc: v('desc') };
+    });
+  }
+  const eventsIn = (box) => (box.id === 'admDays' ? readEvents(box) : undefined); // 팀 만들기 화면에는 회식·행사가 없다
   function profileFields(p, prefix) {
     // 처음 쓰는 곳(팀 만들기·가입 신청)은 가입할 때 적은 포지션·등번호로 미리 채운다
     p = p || { position: (S.user && S.user.position) || '', number: (S.user && S.user.number) || '', birthYear: (S.user && S.user.birthYear) || '' };
@@ -379,7 +418,7 @@
     if (S.route === r) S.team = t;
     S.mems = await Api.myMemberships();
     const tabs = t.isMember
-      ? [['attend', '참석'], ['status', '현황'], ['lineup', '팀 편성'], ['games', '기록']].concat(t.isAdmin ? [['admin', '관리']] : []) // 게시판은 0.5.1 에서 메뉴만 뺌 (게시판·투표·캘린더는 나중에 결정)
+      ? [['attend', '참석'], ['status', '현황'], ['vote', '투표'], ['lineup', '팀 편성'], ['games', '기록']].concat(t.isAdmin ? [['admin', '관리']] : []) // 게시판은 0.5.1 에서 메뉴만 뺌 (게시판·캘린더는 나중에 결정)
       : [['info', '팀 소개']].concat(t.privacy && !t.privacy.attendance ? [] : [['status', '참석 현황']], t.privacy && !t.privacy.games ? [] : [['games', '경기 기록']]); // 대표가 숨긴 항목은 다른 팀에게 탭도 없음
     if (!tabs.some((x) => x[0] === r.tab)) r.tab = tabs[0][0];
     let body;
@@ -388,12 +427,13 @@
       case 'status': body = await statusHtml(t); break;
       case 'board': body = await boardHtml(t); break;
       case 'lineup': body = await lineupHtml(t); break;
+      case 'vote': body = await Ext.voteHtml(); break;
       case 'games': body = await Ext.gamesHtml(t); break;
       case 'admin': body = await adminHtml(t); break;
       default: body = await infoHtml(t);
     }
     return teamBarHtml(t) +
-      '<div class="tabs">' + tabs.map((x) => '<button class="tab ' + (x[0] === r.tab ? 'on' : '') + '" data-act="tab" data-v="' + x[0] + '">' + x[1] + (x[0] === 'admin' && (t.pendingCount || t.msgUnread) ? '<span class="dot">' + ((t.pendingCount || 0) + (t.msgUnread || 0)) + '</span>' : '') + '</button>').join('') + '</div>' +
+      '<div class="tabs">' + tabs.map((x) => '<button class="tab ' + (x[0] === r.tab ? 'on' : '') + '" data-act="tab" data-v="' + x[0] + '">' + x[1] + (x[0] === 'admin' && (t.pendingCount || t.msgUnread) ? '<span class="dot">' + ((t.pendingCount || 0) + (t.msgUnread || 0)) + '</span>' : x[0] === 'vote' && t.pollTodo ? '<span class="dot">' + t.pollTodo + '</span>' : '') + '</button>').join('') + '</div>' +
       '<main>' + (t.opView ? '<div class="op-view"><b>운영자 보기</b> · 이 팀 팀원이 아니어서 내용은 바꿀 수 없습니다. 대표 바꾸기·팀 삭제는 <b>운영자 메뉴 › 팀</b>에서 합니다.</div>' : '') + body + '</main>';
   }
 
@@ -547,24 +587,55 @@
     S.att = a;
     const p = t.my.profile;
     const chosen = S.cache.attPick && S.cache.attPick.team === t.id ? S.cache.attPick.days : (a.mine ? a.mine.days.slice() : []);
-    S.cache.attPick = { team: t.id, days: chosen };
+    const evs = S.cache.attPick && S.cache.attPick.team === t.id && S.cache.attPick.ev ? S.cache.attPick.ev : JSON.parse(JSON.stringify(a.myEvents || {}));
+    S.cache.attPick = { team: t.id, days: chosen, ev: evs };
     const badge = p.memberType === '정회원' ? (t.checkItems.map((c) => (p.checks[c.id] ? '<span class="chip">' + esc(c.label) + ' 완료</span>' : '<span class="chip warn">' + esc(c.label) + ' 미완료</span>')).join('') || '<span class="chip">정회원</span>') : '<span class="chip gray">' + p.memberType + '</span>';
     // 접기·펼치기 상태 (팀을 바꾸면 처음 상태로)
     const ui = S.cache.attUi && S.cache.attUi.team === t.id ? S.cache.attUi : (S.cache.attUi = { team: t.id, notice: false, chat: false, sel: '', open: false, write: false });
-    if (ui.sel && !t.days.some((d) => d.id === ui.sel)) ui.sel = '';
+    if (ui.sel && !t.days.concat(t.events || []).some((d) => d.id === ui.sel)) ui.sel = '';
     if (t.opView) return '<div class="att">' + noticeBoard(t, ui) + countCard(t, a, ui) + chatCard(t, a, ui) + '</div>'; // 운영자 보기: 내 참석 체크 칸은 없음
     return '<div class="att">' + noticeBoard(t, ui) + countCard(t, a, ui) + chatCard(t, a, ui) +
       '<div class="card ckf' + (ui.open ? ' open' : '') + (a.mine ? '' : ' todo') + '" id="ckf"><button class="ckf-hd" data-act="attFold"><span class="ckf-ic">' + I.check + '</span><span><span class="ckf-t">이번 주 참석 체크</span>' +
-      (a.mine ? '<span class="ckf-s">제출함 · <b>' + esc(shortDays(t, a.mine.days)) + '</b> · 눌러서 수정</span>' : '<span class="ckf-s todo"><b>아직 안 했어요</b> · 눌러서 체크하기</span>') + '</span><span class="ckf-ar">▾</span></button>' +
+      (a.mine ? '<span class="ckf-s">제출함 · <b>' + esc(voteText(t, a, shortDays)) + '</b> · 눌러서 수정</span>' : '<span class="ckf-s todo"><b>아직 안 했어요</b> · 눌러서 체크하기</span>') + '</span><span class="ckf-ar">▾</span></button>' +
       '<div class="ckf-body">' +
       '<div class="me-card"><span><b>이름</b>' + esc(p.name) + '</span><span><b>등번호</b>' + esc(p.number || '-') + '</span><span><b>포지션</b>' + esc(p.position || '-') + '</span><span><b>역할</b>' + ROLE[t.my.role] + '</span><div class="row wrap" style="width:100%;gap:6px">' + badge + '<button class="linkbtn" data-act="myProfile" style="margin-left:auto">내 정보 수정</button></div></div>' +
-      (a.mine ? '<div class="prev">' + I.alert + ' 이번 주에 이미 제출했습니다: <b>' + esc(dayNames(t, a.mine.days)) + '</b> · 다시 제출하면 수정됩니다.</div>' : '') +
+      (a.mine ? '<div class="prev">' + I.alert + ' 이번 주에 이미 제출했습니다: <b>' + esc(voteText(t, a, dayNames)) + '</b> · 다시 제출하면 수정됩니다.</div>' : '') +
       '<label class="f">참석 가능일 *</label>' +
-      t.days.map((d) => dayBlock(d.id, d.title, (d.place || '') + (d.passed ? ' · 지난 날' : ''), chosen.includes(d.id), d.passed)).join('') +
+      planOf(t.days, t.events).map((p) => (p.day ? dayBlock(p.day.id, p.day.title, (p.day.place || '') + (p.day.passed ? ' · 지난 날' : ''), chosen.includes(p.day.id), p.day.passed) : '') + p.evs.map((e) => evBox(e, evs[e.id], !!p.day)).join('')).join('') +
       dayBlock('none', '모두 불참', '이번 주는 참석이 어려워요.', chosen.includes('none'), false) +
       '<label class="f">한마디 (팀원에게만 보입니다)</label><textarea class="in" id="attCmt" maxlength="200" placeholder="예: 조금 늦어요">' + esc(S.cache.attCmt != null && S.cache.attCmtTeam === t.id ? S.cache.attCmt : (a.mine ? a.mine.comment : '')) + '</textarea>' +
       '<button class="btn block mt12" data-act="attSubmit">' + (a.mine ? '수정해서 제출' : '제출하기') + '</button>' + teamLinkCard(t, true) + '</div></div></div>';
   }
+  /* ----- 회식·행사: 참석/불참 + 동반 인원 ----- */
+  const EV_CNT = [['f', '가족'], ['c', '아이'], ['g', '게스트']];
+  const evExtra = (x) => EV_CNT.reduce((n, k) => n + (x[k[0]] || 0), 0);
+  const evExtraText = (x) => EV_CNT.filter((k) => x[k[0]]).map((k) => k[1] + ' ' + x[k[0]]).join('·');
+  function evBox(e, x, sub) {
+    const dis = e.passed ? ' disabled' : '';
+    return '<div class="ev-box' + (sub ? ' sub' : '') + (e.passed ? ' past' : '') + '" data-ev="' + esc(e.id) + '"><div class="ev-t">' + evTag(e.kind) + '<b>' + esc(e.name || e.kind) + '</b><span>' + esc(e.title) + (e.passed ? ' · 지난 모임' : '') + '</span></div>' +
+      (e.place || e.desc ? '<div class="ev-d">' + esc([e.place, e.desc].filter(Boolean).join('\n')) + '</div>' : '') +
+      '<div class="ev-yn"><button data-act="attEv" data-v="1" class="' + (x && x.a ? 'y' : '') + '"' + dis + '>참석</button><button data-act="attEv" data-v="0" class="' + (x && !x.a ? 'n' : '') + '"' + dis + '>불참</button></div>' +
+      (x && x.a ? '<div class="ev-more"><p class="muted">함께 오는 분이 있으면 인원을 눌러 주세요 (본인 제외)</p><div class="ev-cnts">' + EV_CNT.map((k) => '<div><small>' + k[1] + '</small><div class="ev-st"><button data-act="attEvCnt" data-k="' + k[0] + '" data-d="-1" aria-label="' + k[1] + ' 줄이기"' + dis + '>−</button><b>' + (x[k[0]] || 0) + '</b><button data-act="attEvCnt" data-k="' + k[0] + '" data-d="1" aria-label="' + k[1] + ' 늘리기"' + dis + '>+</button></div></div>').join('') +
+        '</div><p class="ev-sum">본인 포함 총 ' + (1 + evExtra(x)) + '명</p></div>' : '') + '</div>';
+  }
+  function evPaint(id) {
+    const box = [...document.querySelectorAll('.att .ev-box')].find((b) => b.dataset.ev === id), e = (S.team.events || []).find((x) => x.id === id);
+    if (box && e) box.outerHTML = evBox(e, S.cache.attPick.ev[id], box.classList.contains('sub'));
+  }
+  /* 한 모임의 집계: 참석·불참 명단, 동반 인원, 총 인원(회원+동반) */
+  function evTally(a, id) {
+    const all = (a.events || {})[id] || [], yes = all.filter((x) => x.a), n = { yes, no: all.filter((x) => !x.a), all, f: 0, c: 0, g: 0 };
+    yes.forEach((x) => EV_CNT.forEach((k) => { n[k[0]] += x[k[0]] || 0; }));
+    n.total = yes.length + n.f + n.c + n.g;
+    return n;
+  }
+  const evName = (x) => { const ex = evExtraText(x); return x.name + (ex ? '(+' + ex + ')' : ''); };
+  const evTotalText = (n) => '총 ' + n.total + '명 = 회원 ' + n.yes.length + ' · 가족 ' + n.f + ' · 아이 ' + n.c + ' · 게스트 ' + n.g;
+  /* 내가 낸 답: '목, 토, 12/23(수) 망년회(+가족 1)' */
+  const voteText = (t, a, names) => {
+    const ev = (t.events || []).filter((e) => (a.myEvents || {})[e.id] && a.myEvents[e.id].a).map((e) => { const ex = evExtraText(a.myEvents[e.id]); return e.label + (ex ? '(+' + ex + ')' : ''); });
+    return [a.mine.days.length ? names(t, a.mine.days) : ''].concat(ev).filter(Boolean).join(', ') || '참석하는 날 없음';
+  };
   /* 요일만 짧게: '목, 토' */
   const shortDays = (t, ids) => ids.map((id) => (id === 'none' ? '모두 불참' : Api.WEEKDAYS[(t.days.find((d) => d.id === id) || {}).weekday] || '삭제된 요일')).join(', ');
   /* 공지사항 = 게시판 (5줄 넘으면 접고 '더보기' — 넘는지는 그린 뒤 높이를 재서 afterRender 가 정한다) */
@@ -575,19 +646,26 @@
   }
   /* 참석 인원: 요일마다 큰 숫자. 날짜를 누르면 그날 참석자 + '현황 보기' 켜짐 */
   function countCard(t, a, ui) {
-    const nx = nextDayId(t), sel = t.days.find((d) => d.id === ui.sel);
-    const tiles = t.days.map((d) => '<button class="ct' + (d.id === nx ? ' next' : '') + (d.passed ? ' past' : '') + (d.id === ui.sel ? ' on' : '') + '" data-act="attDay" data-id="' + d.id + '">' +
+    const nx = nextDayId(t), sel = t.days.find((d) => d.id === ui.sel), selEv = (t.events || []).find((e) => e.id === ui.sel);
+    const dayTile = (d) => '<button class="ct' + (d.id === nx ? ' next' : '') + (d.passed ? ' past' : '') + (d.id === ui.sel ? ' on' : '') + '" data-act="attDay" data-id="' + d.id + '">' +
       '<span class="w">' + Api.WEEKDAYS[d.weekday] + '<small>' + esc(d.title.split('(')[0]) + '</small></span><span class="n">' + (a.counts[d.id] || 0) + '<span>명</span></span>' +
-      '<span class="tm">' + esc(d.time || '') + (d.passed ? ' · 지난 날' : '') + '</span></button>').join('');
+      '<span class="tm">' + esc(d.time || '') + (d.passed ? ' · 지난 날' : '') + '</span></button>';
+    const evTile = (e) => '<button class="ct ev' + (e.passed ? ' past' : '') + (e.id === ui.sel ? ' on' : '') + '" data-act="attDay" data-id="' + e.id + '"><span class="w">' + esc(e.name || e.kind) + '</span><span class="n">' + evTally(a, e.id).total + '<span>명</span></span><span class="tm">' + esc(e.title) + '</span></button>';
+    const tiles = planOf(t.days, t.events).map((p) => (p.day ? dayTile(p.day) : '') + p.evs.map(evTile).join('')).join('');
     let who = '';
+    if (selEv) {
+      const n = evTally(a, selEv.id);
+      who = '<div class="cnt-who"><div class="t">' + esc(selEv.label) + ' <span>' + (selEv.place ? '· ' + esc(selEv.place) + ' ' : '') + '· ' + evTotalText(n) + '</span></div>' +
+        (n.yes.length ? '<div class="who-list">' + n.yes.map((x) => '<span class="who' + (x.memberType !== '정회원' ? ' g' : '') + '">' + esc(evName(x)) + '</span>').join('') + '</div>' : '<p class="empty">아직 참석한다고 한 사람이 없습니다.</p>') + '</div>';
+    }
     if (sel) {
       const ppl = a.list.filter((x) => x.days.includes(sel.id));
       who = '<div class="cnt-who"><div class="t">' + esc(sel.title) + ' <span>' + (sel.place ? '· ' + esc(sel.place) + ' ' : '') + '· 참석 ' + ppl.length + '명</span></div>' +
         (ppl.length ? '<div class="who-list">' + ppl.map((x) => '<span class="who' + (x.memberType !== '정회원' ? ' g' : '') + '">' + esc(x.name) + (x.memberType !== '정회원' ? '(' + esc(x.memberType) + ')' : '') + '</span>').join('') + '</div>' : '<p class="empty">아직 참석한다고 한 사람이 없습니다.</p>') + '</div>';
     }
-    return '<div class="card cnt"><div class="cnt-hd"><h2>' + I.chart + ' 참석 인원' + (sel || !t.days.length ? '' : '<span class="cnt-hint">날짜를 누르면 명단</span>') + '</h2>' +
-      '<button class="btn sm" data-act="attGoStatus"' + (sel ? '' : ' disabled') + '>현황 보기 ›</button></div>' +
-      (t.days.length ? '<div class="cnt-row">' + tiles + '</div>' : '<p class="empty">농구하는 날이 없습니다.</p>') + who + '</div>';
+    return '<div class="card cnt"><div class="cnt-hd"><h2>' + I.chart + ' 참석 인원' + (sel || selEv || !tiles ? '' : '<span class="cnt-hint">날짜를 누르면 명단</span>') + '</h2>' +
+      '<button class="btn sm" data-act="attGoStatus"' + (sel || selEv ? '' : ' disabled') + '>현황 보기 ›</button></div>' +
+      (tiles ? '<div class="cnt-row">' + tiles + '</div>' : '<p class="empty">농구하는 날이 없습니다.</p>') + who + '</div>';
   }
   /* 한마디 = 카카오톡 채팅. 접힘: 최근 5개 한 줄씩 · 펼침: 전부 + 칸 안 스크롤 + 입력창 */
   const CMT_FOLD = 5;
@@ -624,9 +702,10 @@
   function summaryCard(t, a) {
     const nx = nextDayId(t);
     return '<div class="card"><h2>' + I.chart + ' 이번 주 참석 인원' + (t.isMember && S.route.tab !== 'status' ? '<button class="btn line sm right" data-act="tab" data-v="status">현황 보기</button>' : '') + '</h2><div class="summary">' +
-      (t.days.length ? t.days.map((d) => d.id === nx // 가장 가까운 날은 글자 표시 없이 테두리 색으로만 구분
+      (t.days.length || (t.events || []).length ? planOf(t.days, t.events).map((p) => (p.day ? [p.day] : []).map((d) => d.id === nx // 가장 가까운 날은 글자 표시 없이 테두리 색으로만 구분
         ? '<div class="s-item next"><span class="s-day">' + esc(d.title) + (d.place ? '<small>' + esc(d.place) + '</small>' : '') + '</span><span class="s-cnt"><b>' + (a.counts[d.id] || 0) + '</b>명</span></div>'
-        : '<span class="s-item ' + (d.passed ? 'past' : '') + '">' + esc(d.title) + ' <b>' + (a.counts[d.id] || 0) + '</b>명</span>').join('') : '<span class="empty">농구하는 날이 없습니다.</span>') + '</div></div>';
+        : '<span class="s-item ' + (d.passed ? 'past' : '') + '">' + esc(d.title) + ' <b>' + (a.counts[d.id] || 0) + '</b>명</span>').join('') +
+        p.evs.map((e) => '<span class="s-item ev' + (e.passed ? ' past' : '') + '">' + esc(e.label) + ' <b>' + evTally(a, e.id).total + '</b>명</span>').join('')).join('') : '<span class="empty">농구하는 날이 없습니다.</span>') + '</div></div>';
   }
 
   /* ----- 현황 ----- */
@@ -638,7 +717,16 @@
     const notVoted = regular.filter((m) => !voted[m.userId]).map((m) => m.name);
     const nx = nextDayId(t);
     const posOf = (uid) => { const m = t.members.find((x) => x.userId === uid); return m && TG_POS.includes(m.position) ? m.position : ''; };
-    const secs = t.days.map((d) => {
+    const evSec = (e) => {
+      const n = evTally(a, e.id), done = new Set(n.all.map((x) => x.userId));
+      const none = regular.filter((m) => !done.has(m.userId)).map((m) => m.name);
+      return '<div class="st-sec st-ev' + (e.passed ? ' past' : '') + '" id="st-' + e.id + '"><h3>' + evTag(e.kind) + esc(e.name || e.kind) + ' <span class="muted">' + esc(e.title) + (e.place ? ' · ' + esc(e.place) : '') + (e.passed ? ' · 지난 모임' : '') + '</span></h3>' +
+        '<div class="st-evt">' + evTotalText(n) + '</div>' +
+        '<div class="st-line"><span class="tag yes">참석 ' + n.yes.length + '</span>' + (esc(n.yes.map(evName).join(', ')) || '-') + '</div>' +
+        '<div class="st-line"><span class="tag no">불참 ' + n.no.length + '</span>' + (esc(n.no.map((x) => x.name).join(', ')) || '-') + '</div>' +
+        '<div class="st-line"><span class="tag none">미응답 ' + none.length + '</span>' + (esc(none.join(', ')) || '-') + '</div></div>';
+    };
+    const secs = planOf(t.days, t.events).map((p) => (p.day ? [p.day] : []).map((d) => {
       // 참석자: 팀 편성 참가자처럼 G → F → C → 미정 줄로 나누고 이름 앞에 포지션 글자
       const ppl = a.list.filter((x) => x.days.includes(d.id)).map((x) => ({ name: x.name, pos: posOf(x.userId), guest: x.memberType !== '정회원', type: x.memberType }));
       const n = { '가드': 0, '포워드': 0, '센터': 0, '': 0 }; ppl.forEach((p) => { n[p.pos]++; });
@@ -652,7 +740,7 @@
         '<div class="st-line"><span class="tag yes">참석 ' + ppl.length + '</span>' + (ppl.length ? '<span class="tg-cnt">G ' + n['가드'] + ' · F ' + n['포워드'] + ' · C ' + n['센터'] + (n[''] ? ' · 미정 ' + n[''] : '') + '</span>' : '-') + '</div>' +
         (rows ? '<div class="st-pool">' + rows + '</div>' : '') +
         '<div class="st-line"><span class="tag no">불참 ' + no.length + '</span>' + (esc(no.join(', ')) || '-') + '</div></div>';
-    }).join('');
+    }).join('') + p.evs.map(evSec).join('')).join('');
     return summaryCard(t, a) + '<div class="card"><h2>' + I.calendar + ' 요일별 현황</h2>' + secs +
       '<div class="st-sec"><h3>아직 체크 안 한 정회원 ' + notVoted.length + '명</h3><div class="st-line"><span class="tag none">미체크</span>' + (esc(notVoted.join(', ')) || '-') + '</div></div></div>' +
       membersCard(t, false);
@@ -1059,8 +1147,8 @@
     return none + (t.perms.length ? mine : '') + (msgs ? inboxCard(t, msgs) : '') + (reqs ? joinReqCard(reqs) : '') + teamLinkCard(t) +
       (t.isOwner ? officersCard(t) + privacyCard(t) : '') +
       (can(t, 'notice') ? '<div class="card"><h2>' + I.megaphone + ' 공지사항</h2><textarea class="in" id="admNotice" maxlength="2000" placeholder="팀원에게만 보이는 공지">' + esc(t.notice || '') + '</textarea><button class="btn block mt8" data-act="admNotice">공지 저장</button></div>' : '') +
-      (can(t, 'schedule') ? '<div class="card"><h2>' + I.calendar + ' 농구하는 날</h2><div id="admDays">' + dayRowsHtml(t.days) + '</div><div class="row mt8"><button class="btn line sm" data-act="dayAdd">+ 요일 추가</button><button class="btn sm" style="margin-left:auto" data-act="admDays">요일 저장</button></div>' +
-        '<button class="btn danger block mt12" data-act="admReset">이번 주 참석 체크 초기화</button><p class="muted mt8">주가 바뀌면(월요일) 참석 체크는 자동으로 새로 시작됩니다.</p></div>' : '') +
+      (can(t, 'schedule') ? '<div class="card"><h2>' + I.calendar + ' 농구하는 날 · 회식·행사</h2><div id="admDays">' + dayRowsHtml(t.days, t.events || []) + '</div><div class="row wrap mt12"><button class="btn line sm" data-act="dayAdd">+ 요일 추가</button><button class="btn line sm" data-act="evAdd">+ 회식·행사 추가</button><button class="btn sm" style="margin-left:auto" data-act="admDays">요일 저장</button></div>' +
+        '<button class="btn danger block mt12" data-act="admReset">이번 주 참석 체크 초기화</button><p class="muted mt8">주가 바뀌면(월요일) 참석 체크는 자동으로 새로 시작됩니다. 아직 열리지 않은 회식·행사의 응답은 그대로 남습니다.</p></div>' : '') +
       (can(t, 'team') ? '<div class="card"><h2>' + I.check + ' 확인 항목</h2><p class="muted">팀원마다 체크할 항목입니다. (예: 회비 납부, 선수등록, 보험 가입, 유니폼 수령) 팀원에게만 보입니다.</p><div id="admChecks">' + checkRowsHtml(t.checkItems) + '</div>' +
         '<div class="row mt8"><button class="btn line sm" data-act="ckAdd">+ 항목 추가</button><button class="btn sm" style="margin-left:auto" data-act="ckSave">항목 저장</button></div></div>' : '') +
       (can(t, 'members') || can(t, 'join') || t.isOwner ? membersCard(t, true).replace('<h2>' + I.users + '', '<h2>' + I.users + ' 눌러서 관리 ·') : '') +
@@ -1389,12 +1477,24 @@
     dayAdd: () => {
       const box = $('#crDays') || $('#admDays');
       const days = readDays(box); days.push({ weekday: 6, time: '10:00', end: '12:00', place: '' });
-      box.innerHTML = dayRowsHtml(days);
+      box.innerHTML = dayRowsHtml(days, eventsIn(box));
+    },
+    evAdd: (el) => { // 농구 날 상자 안이면 그 요일, 아니면 아직 아무것도 없는 요일
+      const box = $('#admDays'), days = readDays(box), events = readEvents(box), day = el.closest('[data-day-row]');
+      const used = days.concat(events).map((x) => +x.weekday), free = [6, 0, 5, 4, 3, 2, 1].find((w) => !used.includes(w));
+      events.push({ kind: '회식', weekday: day ? +day.querySelector('[data-k=weekday]').value : (free == null ? 6 : free) });
+      box.innerHTML = dayRowsHtml(days, events);
+    },
+    evDel: (el) => {
+      const box = $('#admDays'), i = [...box.querySelectorAll('[data-ev-row]')].indexOf(el.closest('[data-ev-row]'));
+      const events = readEvents(box); events.splice(i, 1);
+      box.innerHTML = dayRowsHtml(readDays(box), events);
     },
     dayDel: (el) => {
       const box = el.closest('#crDays,#admDays');
-      const days = readDays(box); days.splice(+el.dataset.i, 1);
-      box.innerHTML = dayRowsHtml(days);
+      const row = el.closest('[data-day-row]');
+      row.remove(); // 그 날에 딸린 회식·행사도 함께 지운다
+      box.innerHTML = dayRowsHtml(readDays(box), eventsIn(box));
     },
     createTeam: async () => {
       const data = { name: $('#crTeamName').value, sido: $('#crSido').value, area: $('#crArea').value, intro: $('#crIntro').value, days: readDays($('#crDays')), profile: readProfile('cr'), kba: $('#crKba').value, logo: S.cache.logo || '' };
@@ -1415,9 +1515,24 @@
     attPick: (el) => {
       const p = S.cache.attPick; const id = el.dataset.id;
       S.cache.attCmt = $('#attCmt').value; S.cache.attCmtTeam = S.team.id;
-      if (id === 'none') p.days = p.days.includes('none') ? [] : ['none'];
+      if (id === 'none') {
+        p.days = p.days.includes('none') ? [] : ['none'];
+        if (p.days.length) (S.team.events || []).forEach((e) => { if (!e.passed) p.ev[e.id] = { a: 0, f: 0, c: 0, g: 0 }; }); // 모두 불참이면 회식·행사도 불참
+      }
       else { p.days = p.days.filter((x) => x !== 'none'); p.days = p.days.includes(id) ? p.days.filter((x) => x !== id) : p.days.concat(id); }
       vibrate(10); render();
+    },
+    // 회식·행사 참석/불참·동반 인원 (그 칸만 다시 그린다)
+    attEv: (el) => {
+      const p = S.cache.attPick, id = el.closest('[data-ev]').dataset.ev, go1 = el.dataset.v === '1';
+      if (!go1 || !p.ev[id] || !p.ev[id].a) p.ev[id] = { a: go1 ? 1 : 0, f: 0, c: 0, g: 0 };
+      evPaint(id); vibrate(10);
+      if (go1 && p.days.includes('none')) { p.days = []; S.cache.attCmt = $('#attCmt').value; S.cache.attCmtTeam = S.team.id; render(); }
+    },
+    attEvCnt: (el) => {
+      const id = el.closest('[data-ev]').dataset.ev, x = S.cache.attPick.ev[id], k = el.dataset.k;
+      x[k] = Math.min(Math.max((x[k] || 0) + +el.dataset.d, 0), 30);
+      evPaint(id); vibrate(10);
     },
     // 참석 탭 접기·펼치기 (다시 불러오지 않고 그 칸만 바꾼다)
     attNotice: (el) => {
@@ -1464,7 +1579,7 @@
       const f = $('#ckf'); if (f) f.classList.toggle('open', ui.open);
     },
     attSubmit: async () => {
-      await run(Api.submitAttendance(S.team.id, S.cache.attPick.days, $('#attCmt').value), '제출했습니다');
+      await run(Api.submitAttendance(S.team.id, S.cache.attPick.days, $('#attCmt').value, S.cache.attPick.ev || {}), '제출했습니다');
       S.cache.attPick = null; S.cache.attCmt = null; S.cache.tg = null; render(); // 팀 편성 참가자도 새 참석으로 다시 채움
     },
     myProfile: () => {
@@ -1540,8 +1655,8 @@
     reqOk: async (el) => { await run(Api.decideJoin(S.team.id, el.dataset.id, true), '수락했습니다'); render(); },
     reqNo: async (el) => { if (await confirmBox('가입 거절', '이 신청을 거절할까요?', '거절', true)) { await run(Api.decideJoin(S.team.id, el.dataset.id, false), '거절했습니다'); render(); } },
     admNotice: async () => { await run(Api.updateTeam(S.team.id, { notice: $('#admNotice').value }), '공지를 저장했습니다'); render(); },
-    admDays: async () => { await run(Api.updateTeam(S.team.id, { days: readDays($('#admDays')) }), '요일을 저장했습니다'); S.cache.tg = null; render(); },
-    admReset: async () => { if (await confirmBox('참석 체크 초기화', '이번 주에 팀원들이 제출한 참석 체크와 한마디를 모두 지웁니다.', '초기화', true)) { await run(Api.resetWeek(S.team.id), '초기화했습니다'); render(); } },
+    admDays: async () => { await run(Api.updateTeam(S.team.id, { days: readDays($('#admDays')), events: readEvents($('#admDays')) }), '저장했습니다'); S.cache.tg = null; S.cache.attPick = null; render(); },
+    admReset: async () => { if (await confirmBox('참석 체크 초기화', '이번 주에 팀원들이 제출한 참석 체크와 한마디, 회식·행사 응답을 모두 지웁니다.', '초기화', true)) { await run(Api.resetWeek(S.team.id), '초기화했습니다'); render(); } },
     admInfo: async () => {
       const patch = { name: $('#admName').value, sido: $('#admSido').value, area: $('#admArea').value, intro: $('#admIntro').value, kba: $('#admKba').value };
       if (S.cache.logo !== undefined) patch.logo = S.cache.logo;
@@ -1617,8 +1732,10 @@
   // 농구하는 날: 요일을 바꾸면 상자 머리줄(요일·이번 주 날짜)도 바로 바꾼다
   document.addEventListener('change', (e) => {
     const s = e.target;
-    if (!s.matches || !s.matches('[data-day-row] select[data-k=weekday]')) return;
-    const w = s.closest('[data-day-row]').querySelector('.day-when'); if (w) w.innerHTML = dayHd(s.value);
+    if (!s.matches || !s.matches('[data-day-row] select[data-k=weekday],[data-ev-row] select[data-e=weekday]')) return;
+    const box = s.closest('[data-day-row],[data-ev-row]');
+    const w = box.querySelector('.day-when'); if (w) w.innerHTML = dayHd(s.value);
+    (box.matches('[data-ev-row]') ? [box] : [...box.querySelectorAll('[data-ev-row]')]).forEach((r) => { r.querySelector('[data-e-when]').textContent = evWhen(s.value, r.querySelector('[data-e=date]').value); });
   });
   // 팀 색상 직접 고르기
   document.addEventListener('input', (e) => {

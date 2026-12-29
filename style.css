@@ -783,3 +783,33 @@ white-space:pre-wrap;line-height:22px;font-size:.84rem;color:#2b2f38}
 .app-notice .an-hd{display:flex;align-items:center;gap:4px;font-weight:800;margin-bottom:4px}
 .app-notice .an-hd svg{width:16px;height:16px}
 .app-notice .an-x{position:absolute;top:8px;right:8px;font-size:.78rem;font-weight:700;padding:5px 9px;border-radius:8px;background:#fff;border:1px solid #e5d3a0}
+/* ----- 회식·행사 (0.9.7) ----- */
+.ev-tag{display:inline-block;flex:none;font-size:.68rem;font-weight:800;border-radius:6px;padding:2px 7px;margin-right:6px;color:#fff;background:#b8520f}
+.ev-tag.k2{background:#5b3a7a}
+.ev-box{background:#fffaf4;border:1.5px solid #ecd2b8;border-radius:12px;padding:12px;margin-bottom:8px}
+.ev-box.sub{margin-left:18px}
+.ev-box.past{opacity:.55}
+.ev-t{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 0}
+.ev-t b{font-size:.95rem;margin-right:8px}
+.ev-t span:last-child{font-size:.8rem;color:var(--label)}
+.ev-d{font-size:.82rem;color:var(--label);margin-top:4px;white-space:pre-wrap;word-break:break-word}
+.ev-yn{display:flex;gap:8px;margin-top:10px}
+.ev-yn button{flex:1;padding:10px 0;border:1.5px solid var(--border);border-radius:10px;background:#fff;font-size:.88rem;font-weight:700;color:var(--label)}
+.ev-yn .y{background:var(--green);border-color:var(--green);color:#fff}
+.ev-yn .n{background:var(--error);border-color:var(--error);color:#fff}
+.ev-more{margin-top:10px;padding-top:10px;border-top:1px dashed #ecd2b8}
+.ev-cnts{display:flex;gap:8px;margin-top:8px}
+.ev-cnts>div{flex:1;min-width:0;text-align:center}
+.ev-cnts small{font-size:.76rem;font-weight:700;color:var(--label)}
+.ev-st{display:flex;align-items:center;justify-content:space-between;border:1.5px solid var(--border);border-radius:10px;background:#fff;overflow:hidden;margin-top:3px}
+.ev-st button{width:34px;height:38px;flex:none;background:#f3efe9;font-size:1.1rem;font-weight:700}
+.ev-sum{margin-top:10px;font-size:.84rem;font-weight:700;color:var(--green);text-align:right}
+.att .ct.ev{background:#fff1e3;color:#8f3f0a}
+.att .ct.ev .w{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;margin:0 auto}
+.att .ct.ev.past{background:#eef0f3;color:#9aa1ad}
+.summary .s-item.ev{background:#fff1e3;color:#8f3f0a}
+.st-sec.st-ev{background:#fffaf4;border:1.5px solid #ecd2b8;border-radius:12px;padding:10px 12px;margin:0 0 10px}
+.st-evt{font-size:.88rem;font-weight:700;color:#8f3f0a;margin-bottom:4px}
+.ev-edit{background:#fffaf4;border:1.5px solid #ecd2b8;border-radius:12px;padding:10px;margin-top:10px}
+.day-box.ev-only{border:none;box-shadow:none;padding:0}
+.day-box.ev-only .ev-edit{margin-top:0}

@@ -25,7 +25,8 @@
     ['schedule', '농구하는 날 바꾸기·참석 체크 초기화'],
     ['team', '팀 정보·로고·색상·확인 항목 바꾸기'],
     ['records', '지난 경기 기록 입력·수정·삭제'],
-    ['msg', '받은 문의 보기·답장 (게스트·교류전 등)']
+    ['msg', '받은 문의 보기·답장 (게스트·교류전 등)'],
+    ['poll', '투표 만들기·관리']
   ];
   // 다른 팀·사람이 대표에게 보내는 문의 종류
   const MSG_TYPES = [['guest', '게스트 참여 문의'], ['match', '교류전 요청'], ['etc', '기타 문의']];
@@ -60,6 +61,119 @@
       title: (dt.getMonth() + 1) + '/' + dt.getDate() + '(' + WEEKDAYS[day.weekday] + ')' + (day.time ? ' ' + day.time + (day.end ? '~' + day.end : '') : ''),
       passed: dt < today
     };
+  }
+
+  /* ---------- 회식·행사 (0.9.7) ----------
+     team.events = [{ id, kind '회식'|'행사', name, weekday, date, time, end, place, desc }] — 농구하는 날(team.days)과 따로 둔다
+       (팀 편성·기록 입력에는 나오지 않고, 옛 버전 앱은 예전처럼 농구 날만 본다)
+     team.evAns  = { 행사id: { userId: { a: 1|0, f: 가족, c: 아이, g: 게스트 } } } — 다음 주 모임도 미리 답할 수 있어
+       주마다 새로 시작하는 참석 체크(attendance)가 아니라 팀에 둔다. 팀원에게만 내려준다
+     매주 반복하지 않고 date 하루만 열리며, 그 주가 지나면 화면에서 빠진다 */
+  const EVENT_KINDS = ['회식', '행사'];
+  const todayYmd = () => ymd(new Date());
+  // 정해 둔 날짜가 아직 그 요일로 유효하면 그대로, 아니면 다음에 오는 그 요일
+  function evDate(weekday, date) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
+    if (m && new Date(+m[1], +m[2] - 1, +m[3]).getDay() === +weekday && date >= weekKey()) return date;
+    const x = dayDate(+weekday);
+    if (ymd(x) < todayYmd()) x.setDate(x.getDate() + 7);
+    return ymd(x);
+  }
+  function eventView(e) {
+    const p = e.date.split('-');
+    const when = (+p[1]) + '/' + (+p[2]) + '(' + WEEKDAYS[e.weekday] + ')';
+    return { id: e.id, kind: e.kind, name: e.name || '', weekday: e.weekday, date: e.date, time: e.time || '', end: e.end || '', place: e.place || '', desc: e.desc || '',
+      title: when + (e.time ? ' ' + e.time + (e.end ? '~' + e.end : '') : ''), label: when + ' ' + (e.name || e.kind), passed: e.date < todayYmd() };
+  }
+  const liveEvents = (t) => (t.events || []).filter((e) => e.date >= weekKey());
+  const cleanCnt = (v) => Math.min(Math.max(Math.floor(Number(v) || 0), 0), 30);
+  // 팀을 나간 사람의 회식·행사 응답 지우기
+  function dropEvAns(teamId, userId) { const t = db.teams[teamId]; if (t && t.evAns) Object.values(t.evAns).forEach((x) => { delete x[userId]; }); }
+
+  /* ---------- 투표 (0.10.0) ----------
+     게시글과 같은 표(posts)에 kind 'poll' 로 둔다:
+     { id, teamId, kind:'poll', userId, name, at, poll: { title, type 'player'(선수)|'text'(글자)|'item'(사진), max 1~20 또는 99(제한 없음), anon, add(회원도 항목 추가), lay 1|2|3(사진 배열),
+       end 'YYYY-MM-DDTHH:MM'(한국 시각), closed, again(초기화하고 다시 시작), all(후보 = 전체 회원),
+       items: [{ id, name, desc, link, img, by, byName, mgr, edited }]  — 선수 투표의 항목 id 는 그 사람의 userId
+       votes: { userId: [항목 id] } } }
+     익명이면 누가 골랐는지는 대표에게도 내려주지 않는다. 사진은 앱이 줄인 JPEG 를 보내면 서버가 저장소에 올리고 주소로 바꾼다 (handler.js putImages) */
+  const POLL_TYPES = ['player', 'text', 'item'], POLL_NOLIMIT = 99, POLL_MAX = 30, POLL_ITEMS = 60, POLL_MINE = 10;
+  const nowMin = () => { const d = new Date(); return ymd(d) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+  const pollClosed = (q) => !!q.closed || q.end <= nowMin();
+  const pollKey = (s) => String(s || '').replace(/\s+/g, '').toLowerCase(); // 띄어쓰기·대소문자만 다른 이름은 같은 항목
+  const canPoll = (teamId) => can(teamId, 'poll') && !isOpView(teamId);
+  function pollPost(teamId, id) {
+    if (!isActive(teamId)) throw new Error('팀원만 투표할 수 있습니다');
+    const p = db.posts.find((x) => x.id === id && x.teamId === teamId && x.kind === 'poll');
+    if (!p) throw new Error('없는 투표입니다. 지워졌을 수 있습니다');
+    return p;
+  }
+  const memberItems = (teamId) => activeMembers(teamId).map((m) => ({ id: m.userId, name: (m.profile || {}).name || '이름 없음' })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  // 선수 투표의 후보: 진행 중이면 지금 이름으로, '전체 회원'이면 새로 들어온 팀원까지. 마감 뒤에는 저장된 그대로
+  function pollItems(p) {
+    const q = p.poll;
+    if (q.type !== 'player' || pollClosed(q)) return q.items;
+    const ms = memberItems(p.teamId);
+    return q.all ? ms : q.items.map((o) => ms.find((m) => m.id === o.id) || o);
+  }
+  const pollMost = (q) => Math.max(0, ...Object.keys(q.votes).map((u) => q.votes[u].length));
+  function pollEnd(v) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(v || ''));
+    const d = m && new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    if (!d || d.getMonth() !== +m[2] - 1 || +m[4] > 23 || +m[5] > 59) throw new Error('마감 날짜와 시간을 정하세요');
+    if (m[0] <= nowMin()) throw new Error('마감 시간을 지금보다 뒤로 정하세요');
+    return m[0];
+  }
+  function pollLink(v) {
+    const s = clean(v, 500); if (!s) return '';
+    if (!/^https?:\/\/[^\s"'<>]+$/i.test(s)) throw new Error('주소는 https:// 로 시작해야 합니다');
+    return s;
+  }
+  // 새 사진(줄인 JPEG)만 받는다. '' = 사진 빼기, 그 밖(이미 올린 주소 등) = 그대로
+  function pollImg(v, old) {
+    if (v === '') return '';
+    if (typeof v !== 'string' || v.slice(0, 5) !== 'data:') return old || '';
+    if (!/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/.test(v)) throw new Error('사진을 읽지 못했습니다. 다른 사진을 골라 주세요');
+    if (v.length > 300000) throw new Error('사진이 너무 큽니다. 다른 사진을 골라 주세요');
+    return v;
+  }
+  function pollDropItem(q, itemId) { Object.keys(q.votes).forEach((u) => { q.votes[u] = q.votes[u].filter((i) => i !== itemId); if (!q.votes[u].length) delete q.votes[u]; }); }
+  function pollOut(p, uidMe) {
+    const q = p.poll, items = pollItems(p), closed = pollClosed(q), mgr = canPoll(p.teamId), op = isOpView(p.teamId), n = {}, who = {};
+    Object.keys(q.votes).forEach((u) => q.votes[u].forEach((i) => { n[i] = (n[i] || 0) + 1; (who[i] || (who[i] = [])).push(u); }));
+    const nameOf = (u) => { const m = memOf(p.teamId, u); return m ? m.profile.name : '나간 팀원'; };
+    return { id: p.id, title: q.title, type: q.type, max: q.max, anon: q.anon, add: q.add, lay: q.lay, end: q.end, closed, again: !!q.again, all: !!q.all,
+      count: Object.keys(q.votes).length, mine: q.votes[uidMe] || [], canEdit: mgr, canDelete: mgr || op,
+      items: items.map((o) => {
+        const x = { id: o.id, name: o.name, n: n[o.id] || 0 };
+        if (!q.anon) x.who = (who[o.id] || []).map(nameOf);
+        if (q.type !== 'player') Object.assign(x, { desc: o.desc || '', link: o.link || '', img: o.img || '', by: o.byName || '', rec: !o.mgr, edited: !!o.edited,
+          canEdit: !closed && (mgr || (!!o.by && o.by === uidMe)), canDelete: op || (!closed && (mgr || (!!o.by && o.by === uidMe))) });
+        return x;
+      }) };
+  }
+  const teamPolls = (teamId) => db.posts.filter((p) => p.teamId === teamId && p.kind === 'poll');
+  // 팀을 나간 사람: 진행 중인 투표에서 그 사람의 표와 (선수 투표의) 후보를 뺀다. 마감된 결과는 그대로
+  function dropPollVotes(teamId, userId) {
+    teamPolls(teamId).forEach((p) => {
+      const q = p.poll; if (pollClosed(q)) return;
+      delete q.votes[userId];
+      if (q.type === 'player') { q.items = q.items.filter((o) => o.id !== userId); pollDropItem(q, userId); }
+    });
+  }
+  // 회원 탈퇴: 모든 투표에서 표를 지우고, 후보·올린 사람 이름은 '탈퇴 회원'으로
+  function wipePollUser(userId) {
+    db.posts.forEach((p) => {
+      if (p.kind !== 'poll') return;
+      const q = p.poll; delete q.votes[userId];
+      if (q.type === 'player' && !pollClosed(q)) { q.items = q.items.filter((o) => o.id !== userId); pollDropItem(q, userId); }
+      q.items.forEach((o) => {
+        if (o.by === userId) { o.by = null; o.byName = '탈퇴 회원'; }
+        if (o.id !== userId) return;
+        const id = uid('x'); o.id = id; o.name = '탈퇴 회원';
+        Object.keys(q.votes).forEach((u) => { q.votes[u] = q.votes[u].map((i) => (i === userId ? id : i)); });
+      });
+    });
   }
 
   /* ---------- 저장소 ---------- */
@@ -155,8 +269,8 @@
    * ========================================================= */
   const Api = {
     mode: 'local',
-    SIDO, WEEKDAYS, POSITIONS, MEMBER_TYPES, STAT_KEYS, PERMS, MSG_TYPES,
-    util: { ymd, weekKey, dayView },
+    SIDO, WEEKDAYS, POSITIONS, MEMBER_TYPES, STAT_KEYS, PERMS, MSG_TYPES, EVENT_KINDS,
+    util: { ymd, weekKey, dayView, evDate },
 
     /* ----- 로그인 (지금은 체험용 흉내. 실제는 카카오/애플 로그인 결과로 대체) ----- */
     me: wrap(() => { const u = me(); return u && isOp() ? Object.assign({}, u, { op: true }) : u; }),
@@ -178,6 +292,8 @@
           .sort((a, b) => (a.role === 'admin' ? -1 : 0) - (b.role === 'admin' ? -1 : 0) || a.joinedAt - b.joinedAt)[0];
         if (next) next.role = 'owner'; else removeTeamData(m.teamId);
       });
+      db.memberships.filter((m) => m.userId === u.id).forEach((m) => dropEvAns(m.teamId, u.id));
+      wipePollUser(u.id);
       db.memberships = db.memberships.filter((m) => m.userId !== u.id);
       db.attendance = db.attendance.filter((a) => a.userId !== u.id);
       db.posts.forEach((p) => { if (p.userId === u.id) { p.userId = null; p.name = '탈퇴 회원'; p.fromTeam = ''; } (p.comments || []).concat(p.replies || []).forEach((c) => { if (c.userId === u.id) { c.userId = null; c.name = '탈퇴 회원'; } }); });
@@ -221,6 +337,7 @@
         id: t.id, name: t.name, sido: t.sido, area: t.area, intro: t.intro, demo: !!t.demo, logo: t.logo || '', logoStyle: cleanLogoStyle(t.logoStyle), kba: t.kba || '', theme: cleanTheme(t.theme),
         checkItems: member ? clone(t.checkItems || []) : [],
         days: t.days.map(dayView),
+        events: member ? liveEvents(t).map(eventView) : [], // 회식·행사는 팀원에게만
         memberCount: activeMembers(teamId).length,
         my: m ? { status: m.status, role: m.role, profile: profileOut(m, true) } : null,
         isMember: member, isAdmin: isAdmin(teamId), isOwner: isOwner(teamId), perms: permsOf(m), opView: isOpView(teamId),
@@ -231,6 +348,7 @@
         members: member || privacyOf(t).members ? sortMembers(activeMembers(teamId).map((x) => profileOut(x, member))) : []
       };
       if (can(teamId, 'join')) v.pendingCount = db.memberships.filter((x) => x.teamId === teamId && x.status === 'pending').length;
+      if (member && !isOpView(teamId)) v.pollTodo = teamPolls(teamId).filter((p) => !pollClosed(p.poll) && !p.poll.votes[me().id]).length; // 아직 안 한 투표 수
       if (can(teamId, 'msg')) v.msgUnread = db.posts.filter((p) => p.teamId === teamId && p.kind === 'msg' && !p.readByTeam).length;
       return v;
     }),
@@ -257,7 +375,7 @@
       const need = (k) => { if (!can(teamId, k)) throw new Error('이 항목을 바꿀 권한이 없습니다. 대표에게 권한을 받으세요'); };
       if (!isAdmin(teamId)) throw new Error('대표나 임원만 바꿀 수 있습니다');
       if (patch.notice != null) need('notice');
-      if (patch.days) need('schedule');
+      if (patch.days || patch.events) need('schedule');
       if (['name', 'sido', 'area', 'intro', 'logo', 'kba', 'checkItems'].some((k) => patch[k] != null) || patch.theme !== undefined || patch.logoStyle !== undefined) need('team');
       if (patch.privacy != null && !isOwner(teamId)) throw new Error('다른 팀에 보일 항목은 대표만 정할 수 있습니다');
       const t = team(teamId);
@@ -277,9 +395,18 @@
           .filter((c) => c.label && !seen[c.id] && (seen[c.id] = 1));
       }
       if (patch.days) {
-        if (!patch.days.length) throw new Error('참석 요일을 하나 이상 두세요');
+        if (!patch.days.length && !(patch.events || liveEvents(t)).length) throw new Error('농구하는 날이나 회식·행사를 하나 이상 두세요');
         t.days = patch.days.map((d) => ({ id: d.id || uid('d'), weekday: +d.weekday, time: clean(d.time, 10), end: clean(d.end, 10), place: clean(d.place, 40) }))
           .sort((a, b) => ((a.weekday + 6) % 7) - ((b.weekday + 6) % 7));
+      }
+      if (patch.events) {
+        const had = new Set((t.events || []).map((e) => e.id));
+        t.events = patch.events.slice(0, 20).filter((e) => e && +e.weekday >= 0 && +e.weekday <= 6).map((e) => ({
+          id: had.has(e.id) ? e.id : uid('e'), kind: EVENT_KINDS.includes(e.kind) ? e.kind : '회식', name: clean(e.name, 20), weekday: +e.weekday, date: evDate(e.weekday, clean(e.date, 10)),
+          time: clean(e.time, 10), end: clean(e.end, 10), place: clean(e.place, 40), desc: clean(e.desc, 200) }))
+          .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+        const keep = new Set(t.events.map((e) => e.id));
+        Object.keys(t.evAns || {}).forEach((k) => { if (!keep.has(k)) delete t.evAns[k]; }); // 지운 모임의 응답도 함께 지운다
       }
       save();
       return true;
@@ -319,7 +446,7 @@
       if (!m) throw new Error('소속된 팀이 아닙니다');
       if (m.role === 'owner' && activeMembers(teamId).length > 1) throw new Error('대표는 다른 팀원에게 대표를 넘긴 뒤 나갈 수 있습니다');
       if (m.role === 'owner') removeTeamData(teamId);
-      else { db.memberships.splice(db.memberships.indexOf(m), 1); db.attendance = db.attendance.filter((a) => !(a.teamId === teamId && a.userId === m.userId)); }
+      else { db.memberships.splice(db.memberships.indexOf(m), 1); db.attendance = db.attendance.filter((a) => !(a.teamId === teamId && a.userId === m.userId)); dropEvAns(teamId, m.userId); dropPollVotes(teamId, m.userId); }
       const pr = db.prefs[me().id]; if (pr && pr.primaryTeamId === teamId) delete pr.primaryTeamId;
       save();
       return true;
@@ -385,6 +512,7 @@
       if (m.role === 'admin' && !isOwner(teamId)) throw new Error('임원은 대표만 내보낼 수 있습니다');
       db.memberships.splice(db.memberships.indexOf(m), 1);
       db.attendance = db.attendance.filter((a) => !(a.teamId === teamId && a.userId === userId));
+      dropEvAns(teamId, userId); dropPollVotes(teamId, userId);
       save();
       return true;
     }),
@@ -399,18 +527,37 @@
       if (!isActive(teamId)) return privacyOf(t).attendance ? { week: wk, counts, list: null, mine: null } : { week: wk, counts: {}, list: null, mine: null, hidden: true }; // 다른 팀: 인원수만 (대표가 숨기면 그것도 없음)
       const list = rows.map((a) => { const m = memOf(teamId, a.userId); return { userId: a.userId, name: m ? m.profile.name : '?', memberType: m ? m.profile.memberType : '', days: a.days, comment: a.comment, at: a.at }; })
         .sort((a, b) => a.at - b.at);
-      return { week: wk, counts, list, mine: list.find((a) => a.userId === me().id) || null };
+      // 회식·행사 응답: events = { 행사id: [{ userId, name, memberType, a, f, c, g }] }, myEvents = 내 응답만
+      const events = {}, myEvents = {};
+      liveEvents(t).forEach((e) => {
+        const ans = (t.evAns || {})[e.id] || {};
+        events[e.id] = activeMembers(teamId).filter((m) => ans[m.userId]).map((m) => Object.assign({ userId: m.userId, name: m.profile.name, memberType: m.profile.memberType }, ans[m.userId]));
+        if (ans[me().id]) myEvents[e.id] = ans[me().id];
+      });
+      return { week: wk, counts, list, mine: list.find((a) => a.userId === me().id) || null, events, myEvents };
     }),
-    submitAttendance: wrap((teamId, days, comment) => {
+    // evs = { 행사id: { a, f, c, g } }. 옛 버전 앱·한마디만 바꿀 때는 없다 → 먼저 답한 회식·행사 응답을 그대로 둔다
+    submitAttendance: wrap((teamId, days, comment, evs) => {
       if (!isActive(teamId)) throw new Error('팀원으로 수락된 뒤 참석 여부를 올릴 수 있습니다');
       const t = team(teamId);
       const valid = (days || []).filter((d) => d === 'none' || t.days.some((x) => x.id === d));
-      if (!valid.length) throw new Error('참석 가능일을 선택하세요');
+      const uidMe = me().id, live = liveEvents(t), old = (id) => ((t.evAns || {})[id] || {})[uidMe];
+      const answers = {};
+      if (evs && typeof evs === 'object') live.filter((e) => !eventView(e).passed).forEach((e) => {
+        const x = evs[e.id];
+        if (!x) return;
+        answers[e.id] = x.a ? { a: 1, f: cleanCnt(x.f), c: cleanCnt(x.c), g: cleanCnt(x.g) } : { a: 0, f: 0, c: 0, g: 0 };
+      });
+      const goes = live.some((e) => { const x = answers[e.id] || old(e.id); return x && x.a; });
+      if (!valid.length && !goes) throw new Error("참석 가능일을 선택하세요. 모두 어려우면 '모두 불참'을 선택하세요");
+      // 식당 예약 인원이 정확하도록 회식·행사는 참석·불참을 꼭 고르게 한다
+      if (evs && typeof evs === 'object') { const miss = live.map(eventView).find((e) => !e.passed && !answers[e.id]); if (miss) throw new Error(miss.label + ' 참석 여부를 선택하세요'); }
       const wk = weekKey();
       const finalDays = valid.includes('none') ? ['none'] : valid;
       let a = db.attendance.find((x) => x.teamId === teamId && x.userId === me().id && x.week === wk);
       if (!a) { a = { teamId, userId: me().id, week: wk }; db.attendance.push(a); }
       a.days = finalDays; a.comment = clean(comment, 200); a.at = Date.now();
+      Object.keys(answers).forEach((id) => { const all = t.evAns || (t.evAns = {}); (all[id] || (all[id] = {}))[uidMe] = answers[id]; });
       save();
       return true;
     }),
@@ -418,6 +565,7 @@
       if (!can(teamId, 'schedule')) throw new Error('참석 체크 초기화는 대표나 권한을 받은 임원만 할 수 있습니다');
       const wk = weekKey();
       db.attendance = db.attendance.filter((a) => !(a.teamId === teamId && a.week === wk));
+      delete team(teamId).evAns;
       save();
       return true;
     }),
@@ -426,7 +574,7 @@
     listPosts: wrap((teamId) => {
       if (!isActive(teamId)) throw new Error('팀원에게만 공개됩니다');
       const uidMe = me().id;
-      return db.posts.filter((p) => p.teamId === teamId && p.kind !== 'msg').sort((a, b) => b.at - a.at).map((p) => ({
+      return db.posts.filter((p) => p.teamId === teamId && !p.kind).sort((a, b) => b.at - a.at).map((p) => ({
         id: p.id, name: p.name, body: p.body, at: p.at, mine: p.userId === uidMe,
         comments: (p.comments || []).map((c) => ({ id: c.id, name: c.name, body: c.body, at: c.at, mine: c.userId === uidMe }))
       }));
@@ -438,25 +586,128 @@
       save(); return true;
     }),
     deletePost: wrap((teamId, postId) => {
-      const p = db.posts.find((x) => x.id === postId && x.teamId === teamId);
+      const p = db.posts.find((x) => x.id === postId && x.teamId === teamId && !x.kind);
       if (!p) throw new Error('없는 글입니다');
       if (!(isActive(teamId) && (p.userId === me().id || isAdmin(teamId)))) throw new Error('작성자나 관리자만 지울 수 있습니다');
       db.posts.splice(db.posts.indexOf(p), 1); save(); return true;
     }),
     addComment: wrap((teamId, postId, body) => {
       if (!isActive(teamId)) throw new Error('팀원만 댓글을 달 수 있습니다');
-      const p = db.posts.find((x) => x.id === postId && x.teamId === teamId);
+      const p = db.posts.find((x) => x.id === postId && x.teamId === teamId && !x.kind);
       if (!p) throw new Error('없는 글입니다');
       const b = clean(body, 500); if (!b) throw new Error('내용을 입력하세요');
       p.comments.push({ id: uid('c'), userId: me().id, name: myMem(teamId).profile.name, body: b, at: Date.now() });
       save(); return true;
     }),
     deleteComment: wrap((teamId, postId, commentId) => {
-      const p = db.posts.find((x) => x.id === postId && x.teamId === teamId);
+      const p = db.posts.find((x) => x.id === postId && x.teamId === teamId && !x.kind);
       const c = p && p.comments.find((x) => x.id === commentId);
       if (!c) throw new Error('없는 댓글입니다');
       if (!(isActive(teamId) && (c.userId === me().id || isAdmin(teamId)))) throw new Error('작성자나 관리자만 지울 수 있습니다');
       p.comments.splice(p.comments.indexOf(c), 1); save(); return true;
+    }),
+
+    /* ----- 투표 (팀원만. 만들기·설정·마감은 대표와 'poll' 권한 임원) ----- */
+    listPolls: wrap((teamId) => {
+      if (!isActive(teamId)) throw new Error('팀원에게만 공개됩니다');
+      const u = me().id;
+      return teamPolls(teamId).map((p) => ({ at: p.at, v: pollOut(p, u) })).sort((a, b) => (a.v.closed - b.v.closed) || b.at - a.at).map((x) => x.v);
+    }),
+    /* 만들기(id 없음)·설정 바꾸기. 받은 표 때문에 그대로는 저장할 수 없으면 { block: 이유 } 를 돌려주고,
+       reset 이면 표만 모두 지우고 바꾼 설정으로 다시 시작한다 (항목은 그대로) */
+    savePoll: wrap((teamId, d, reset) => {
+      if (!canPoll(teamId)) throw new Error('투표는 대표나 권한을 받은 임원만 만들고 바꿀 수 있습니다');
+      d = d || {};
+      const old = d.id ? pollPost(teamId, d.id) : null, q0 = old && old.poll;
+      const type = old ? q0.type : d.type;
+      if (!POLL_TYPES.includes(type)) throw new Error('투표 종류를 고르세요');
+      const title = clean(d.title, 40); if (!title) throw new Error('제목을 입력하세요');
+      const n = Math.floor(Number(d.max)), max = n === POLL_NOLIMIT ? n : Math.min(20, Math.max(1, n || 1));
+      const anon = !!d.anon, most = old ? pollMost(q0) : 0;
+      if (old && !reset) {
+        if (max < most) return { block: '이미 ' + most + '개를 고른 사람이 있어 ' + most + '개보다 줄일 수 없습니다.' };
+        if (q0.anon && !anon && most) return { block: '익명으로 받은 표가 있어 이름 공개로 바꿀 수 없습니다.' };
+      }
+      const end = pollEnd(d.end);
+      const o = { title, type, max, anon, add: type !== 'player' && !!d.add, lay: [1, 2, 3].includes(+d.lay) ? +d.lay : 2, end, closed: false, again: !!(old && (q0.again || (reset && most))), all: false,
+        items: old ? q0.items : [], votes: old && !reset ? q0.votes : {} };
+      const u = me().id, myName = myMem(teamId).profile.name;
+      if (type === 'player') {
+        const ms = memberItems(teamId), pick = Array.isArray(d.pick) ? d.pick : [];
+        o.all = d.who === 'all';
+        o.items = o.all ? ms : ms.filter((m) => pick.includes(m.id));
+        if (o.items.length < 2) throw new Error('후보를 두 명 이상 고르세요');
+        if (old) q0.items.forEach((x) => { if (!o.items.some((y) => y.id === x.id)) pollDropItem(o, x.id); });
+      } else if (!old) {
+        const seen = {};
+        (Array.isArray(d.items) ? d.items : []).slice(0, POLL_ITEMS).forEach((x) => {
+          const name = clean(x, 40), k = pollKey(name); if (!k || seen[k]) return; seen[k] = 1;
+          o.items.push({ id: uid('i'), name, desc: '', link: '', img: '', by: u, byName: myName, mgr: true });
+        });
+        if (type === 'text' && !o.add && o.items.length < 2) throw new Error('항목을 두 개 이상 넣으세요');
+      }
+      if (old) { if (reset) o.items.forEach((x) => { delete x.edited; }); old.poll = o; save(); return { id: old.id }; }
+      if (teamPolls(teamId).length >= POLL_MAX) throw new Error('투표는 팀마다 ' + POLL_MAX + '개까지 둘 수 있습니다. 지난 투표를 지우고 만드세요');
+      const p = { id: uid('v'), teamId, kind: 'poll', userId: u, name: myName, at: Date.now(), poll: o };
+      db.posts.push(p); save(); return { id: p.id };
+    }),
+    votePoll: wrap((teamId, pollId, itemId, on) => {
+      const p = pollPost(teamId, pollId), q = p.poll, u = me().id;
+      if (isOpView(teamId)) throw new Error('이 팀의 팀원만 투표할 수 있습니다');
+      if (pollClosed(q)) throw new Error('마감된 투표입니다');
+      const items = pollItems(p);
+      if (!items.some((o) => o.id === itemId)) throw new Error('없어진 항목입니다. 다시 골라 주세요');
+      if (q.type === 'player') q.items = items; // 마감 뒤에도 후보 이름이 남게
+      let v = (q.votes[u] || []).filter((i) => i !== itemId && items.some((o) => o.id === i));
+      if (on) {
+        if (q.max === 1) v = [];
+        else if (q.max !== POLL_NOLIMIT && v.length >= q.max) throw new Error('최대 ' + q.max + '개까지 고를 수 있습니다');
+        v.push(itemId);
+      }
+      if (v.length) q.votes[u] = v; else delete q.votes[u];
+      save(); return true;
+    }),
+    /* 항목 올리기(id 없음)·고치기. 표가 있는 항목을 고치면 '수정됨' 표시 */
+    savePollItem: wrap((teamId, pollId, d) => {
+      const p = pollPost(teamId, pollId), q = p.poll, u = me().id, mgr = canPoll(teamId);
+      if (isOpView(teamId) || q.type === 'player') throw new Error('항목을 올릴 수 없는 투표입니다');
+      if (pollClosed(q)) throw new Error('마감된 투표입니다');
+      d = d || {};
+      const o = d.id ? q.items.find((x) => x.id === d.id) : null;
+      if (d.id && !o) throw new Error('없어진 항목입니다');
+      if (o ? !(mgr || (o.by && o.by === u)) : !(mgr || q.add)) throw new Error(o ? '올린 사람과 대표만 고칠 수 있습니다' : '이 투표는 대표가 올린 항목 중에서만 고를 수 있습니다');
+      const name = clean(d.name, 40); if (!pollKey(name)) throw new Error('항목 이름을 입력하세요');
+      if (q.items.some((x) => x !== o && pollKey(x.name) === pollKey(name))) throw new Error(o ? '이미 있는 항목 이름입니다' : '이미 있는 항목입니다. 눌러서 투표하세요');
+      const nx = { name };
+      if (q.type === 'item') Object.assign(nx, { desc: clean(d.desc, 100), link: pollLink(d.link), img: pollImg(d.img, o && o.img) });
+      if (o) {
+        const voted = Object.keys(q.votes).some((k) => q.votes[k].includes(o.id));
+        if (voted && Object.keys(nx).some((k) => (nx[k] || '') !== (o[k] || ''))) o.edited = true;
+        Object.assign(o, nx); save(); return { id: o.id };
+      }
+      if (q.items.length >= POLL_ITEMS) throw new Error('항목은 투표마다 ' + POLL_ITEMS + '개까지 올릴 수 있습니다');
+      if (!mgr && q.items.filter((x) => x.by === u).length >= POLL_MINE) throw new Error('항목은 한 사람이 ' + POLL_MINE + '개까지 올릴 수 있습니다');
+      const it = Object.assign({ id: uid('i'), desc: '', link: '', img: '', by: u, byName: myMem(teamId).profile.name, mgr }, nx);
+      q.items.push(it); save(); return { id: it.id };
+    }),
+    deletePollItem: wrap((teamId, pollId, itemId) => {
+      const p = pollPost(teamId, pollId), q = p.poll, o = q.items.find((x) => x.id === itemId), op = isOpView(teamId);
+      if (!o || q.type === 'player') throw new Error('없어진 항목입니다');
+      if (!op && pollClosed(q)) throw new Error('마감된 투표입니다');
+      if (!(op || canPoll(teamId) || (o.by && o.by === me().id))) throw new Error('올린 사람과 대표만 지울 수 있습니다');
+      q.items = q.items.filter((x) => x !== o); pollDropItem(q, itemId); save(); return true;
+    }),
+    closePoll: wrap((teamId, pollId) => {
+      const p = pollPost(teamId, pollId);
+      if (!canPoll(teamId)) throw new Error('마감은 대표나 권한을 받은 임원만 할 수 있습니다');
+      if (pollClosed(p.poll)) return false;
+      if (p.poll.type === 'player') p.poll.items = pollItems(p);
+      p.poll.closed = true; p.poll.end = nowMin(); save(); return true; // 마감 시간 = 실제로 마감한 때
+    }),
+    deletePoll: wrap((teamId, pollId) => {
+      const p = pollPost(teamId, pollId);
+      if (!canPoll(teamId) && !isOpView(teamId)) throw new Error('투표는 대표나 권한을 받은 임원만 지울 수 있습니다');
+      db.posts.splice(db.posts.indexOf(p), 1); save(); return true;
     }),
 
     /* ----- 문의 (다른 팀·사람 → 대표에게. 게스트 참여·교류전 요청 등)

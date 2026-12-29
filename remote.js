@@ -13,11 +13,11 @@
   const L = window.Api;                 // 상수·날짜 도구는 그대로 쓴다
   const AUTH_KEY = 'myhoop.auth.v2';
   const FRESH_MS = 20000;
-  const BUNDLE_TEAM = ['getTeam', 'getAttendance', 'listGames', 'listVideos', 'listPosts', 'pendingRequests', 'lineupDates', 'listMessages'];
+  const BUNDLE_TEAM = ['getTeam', 'getAttendance', 'listGames', 'listVideos', 'listPosts', 'pendingRequests', 'lineupDates', 'listMessages', 'listPolls'];
   const BUNDLE_HOME = ['me', 'myMemberships'];
   const WRITES = ['setPrimary', 'createTeam', 'updateTeam', 'deleteTeam', 'requestJoin', 'cancelJoin', 'leaveTeam', 'decideJoin', 'updateMember', 'transferOwner', 'removeMember',
     'submitAttendance', 'resetWeek', 'addPost', 'deletePost', 'addComment', 'deleteComment', 'saveGame', 'deleteGame', 'saveLineup', 'saveVideo',
-    'sendMessage', 'replyMessage', 'readMessage', 'deleteMessage', 'opSetOwner', 'opDeleteTeam'];
+    'sendMessage', 'replyMessage', 'readMessage', 'deleteMessage', 'savePoll', 'votePoll', 'savePollItem', 'deletePollItem', 'closePoll', 'deletePoll', 'opSetOwner', 'opDeleteTeam'];
   let notice = null;     // 전체 공지 (운영자가 쓴 것, 묶음마다 함께 온다)
 
   let auth = null;
@@ -86,8 +86,8 @@
     return clone(j.v);
   }
 
-  const Api = { mode: 'server', SIDO: L.SIDO, WEEKDAYS: L.WEEKDAYS, POSITIONS: L.POSITIONS, MEMBER_TYPES: L.MEMBER_TYPES, STAT_KEYS: L.STAT_KEYS, PERMS: L.PERMS, MSG_TYPES: L.MSG_TYPES, util: L.util };
-  ['me', 'myMemberships', 'myInquiries', 'getTeam', 'pendingRequests', 'getAttendance', 'listPosts', 'listGames', 'getLineup', 'lineupDates', 'listVideos', 'listMessages'].forEach((fn) => { Api[fn] = function () { return read(fn, [].slice.call(arguments)); }; });
+  const Api = { mode: 'server', SIDO: L.SIDO, WEEKDAYS: L.WEEKDAYS, POSITIONS: L.POSITIONS, MEMBER_TYPES: L.MEMBER_TYPES, STAT_KEYS: L.STAT_KEYS, PERMS: L.PERMS, MSG_TYPES: L.MSG_TYPES, EVENT_KINDS: L.EVENT_KINDS, util: L.util };
+  ['me', 'myMemberships', 'myInquiries', 'getTeam', 'pendingRequests', 'getAttendance', 'listPosts', 'listGames', 'getLineup', 'lineupDates', 'listVideos', 'listMessages', 'listPolls'].forEach((fn) => { Api[fn] = function () { return read(fn, [].slice.call(arguments)); }; });
   WRITES.forEach((fn) => { Api[fn] = function () { return write(fn, [].slice.call(arguments)); }; });
   Api.me = async () => { if (!auth) return null; try { return await read('me', []); } catch (e) { if (!auth) return null; throw e; } };
   /* 팀 찾기: 지역·검색어로 서버가 거른다 (같은 조건은 20초 동안 다시 묻지 않는다) */
