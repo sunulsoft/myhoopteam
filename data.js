@@ -93,13 +93,14 @@
   /* ---------- 투표 (0.10.0) ----------
      게시글과 같은 표(posts)에 kind 'poll' 로 둔다:
      { id, teamId, kind:'poll', userId, name, at, poll: { title, type 'player'(선수)|'text'(글자)|'item'(사진), max 1~20 또는 99(제한 없음), anon, add(회원도 항목 추가), lay 1|2|3(사진 배열),
-       end 'YYYY-MM-DDTHH:MM'(한국 시각), closed, again(초기화하고 다시 시작), all(후보 = 전체 회원),
+       end 'YYYY-MM-DDTHH:MM'(한국 시각, 빈 글자 = 마감 없음), closed, again(초기화하고 다시 시작), all(후보 = 정회원 전체),
+       extra: [{ id, name }] 선수 투표에 이름을 적어 넣은 후보 (게스트·휴식회원은 id = userId, 팀원이 아니면 새 id),
        items: [{ id, name, desc, link, img, by, byName, mgr, edited }]  — 선수 투표의 항목 id 는 그 사람의 userId
        votes: { userId: [항목 id] } } }
      익명이면 누가 골랐는지는 대표에게도 내려주지 않는다. 사진은 앱이 줄인 JPEG 를 보내면 서버가 저장소에 올리고 주소로 바꾼다 (handler.js putImages) */
   const POLL_TYPES = ['player', 'text', 'item'], POLL_NOLIMIT = 99, POLL_MAX = 30, POLL_ITEMS = 60, POLL_MINE = 10;
   const nowMin = () => { const d = new Date(); return ymd(d) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
-  const pollClosed = (q) => !!q.closed || q.end <= nowMin();
+  const pollClosed = (q) => !!q.closed || (!!q.end && q.end <= nowMin());
   const pollKey = (s) => String(s || '').replace(/\s+/g, '').toLowerCase(); // 띄어쓰기·대소문자만 다른 이름은 같은 항목
   const canPoll = (teamId) => can(teamId, 'poll') && !isOpView(teamId);
   function pollPost(teamId, id) {
@@ -108,13 +109,18 @@
     if (!p) throw new Error('없는 투표입니다. 지워졌을 수 있습니다');
     return p;
   }
-  const memberItems = (teamId) => activeMembers(teamId).map((m) => ({ id: m.userId, name: (m.profile || {}).name || '이름 없음' })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-  // 선수 투표의 후보: 진행 중이면 지금 이름으로, '전체 회원'이면 새로 들어온 팀원까지. 마감 뒤에는 저장된 그대로
+  const memberItems = (teamId, regular) => activeMembers(teamId).filter((m) => !regular || ((m.profile || {}).memberType || '정회원') === '정회원').map((m) => ({ id: m.userId, name: (m.profile || {}).name || '이름 없음' })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  // 선수 투표의 후보: 진행 중이면 지금 이름으로, '정회원 전체'면 지금 정회원 + 추가한 이름. 마감 뒤에는 저장된 그대로.
+  // 정회원에서 빠졌어도 이미 표를 받은 사람은 남긴다
   function pollItems(p) {
     const q = p.poll;
     if (q.type !== 'player' || pollClosed(q)) return q.items;
-    const ms = memberItems(p.teamId);
-    return q.all ? ms : q.items.map((o) => ms.find((m) => m.id === o.id) || o);
+    const ms = memberItems(p.teamId), now = (o) => ms.find((m) => m.id === o.id) || o;
+    if (!q.all) return q.items.map(now);
+    const out = memberItems(p.teamId, true), add = (o) => { if (!out.some((x) => x.id === o.id)) out.push(now(o)); };
+    (q.extra || []).forEach(add);
+    q.items.filter((o) => Object.keys(q.votes).some((u) => q.votes[u].includes(o.id))).forEach(add);
+    return out;
   }
   const pollMost = (q) => Math.max(0, ...Object.keys(q.votes).map((u) => q.votes[u].length));
   function pollEnd(v) {
@@ -152,13 +158,14 @@
         return x;
       }) };
   }
+  const pollDropCand = (q, userId) => { q.items = q.items.filter((o) => o.id !== userId); if (q.extra) q.extra = q.extra.filter((o) => o.id !== userId); pollDropItem(q, userId); };
   const teamPolls = (teamId) => db.posts.filter((p) => p.teamId === teamId && p.kind === 'poll');
   // 팀을 나간 사람: 진행 중인 투표에서 그 사람의 표와 (선수 투표의) 후보를 뺀다. 마감된 결과는 그대로
   function dropPollVotes(teamId, userId) {
     teamPolls(teamId).forEach((p) => {
       const q = p.poll; if (pollClosed(q)) return;
       delete q.votes[userId];
-      if (q.type === 'player') { q.items = q.items.filter((o) => o.id !== userId); pollDropItem(q, userId); }
+      if (q.type === 'player') pollDropCand(q, userId);
     });
   }
   // 회원 탈퇴: 모든 투표에서 표를 지우고, 후보·올린 사람 이름은 '탈퇴 회원'으로
@@ -166,7 +173,8 @@
     db.posts.forEach((p) => {
       if (p.kind !== 'poll') return;
       const q = p.poll; delete q.votes[userId];
-      if (q.type === 'player' && !pollClosed(q)) { q.items = q.items.filter((o) => o.id !== userId); pollDropItem(q, userId); }
+      if (q.type === 'player' && !pollClosed(q)) pollDropCand(q, userId);
+      else if (q.extra) q.extra = q.extra.filter((o) => o.id !== userId);
       q.items.forEach((o) => {
         if (o.by === userId) { o.by = null; o.byName = '탈퇴 회원'; }
         if (o.id !== userId) return;
@@ -628,16 +636,29 @@
         if (max < most) return { block: '이미 ' + most + '개를 고른 사람이 있어 ' + most + '개보다 줄일 수 없습니다.' };
         if (q0.anon && !anon && most) return { block: '익명으로 받은 표가 있어 이름 공개로 바꿀 수 없습니다.' };
       }
-      const end = pollEnd(d.end);
+      const end = d.free === true ? '' : pollEnd(d.end); // free = 마감 없음. 날짜를 실수로 비운 것과 구분한다
       const o = { title, type, max, anon, add: type !== 'player' && !!d.add, lay: [1, 2, 3].includes(+d.lay) ? +d.lay : 2, end, closed: false, again: !!(old && (q0.again || (reset && most))), all: false,
         items: old ? q0.items : [], votes: old && !reset ? q0.votes : {} };
       const u = me().id, myName = myMem(teamId).profile.name;
       if (type === 'player') {
-        const ms = memberItems(teamId), pick = Array.isArray(d.pick) ? d.pick : [];
+        const ms = memberItems(teamId), pick = Array.isArray(d.pick) ? d.pick : [], was = old ? pollItems(old) : [];
         o.all = d.who === 'all';
-        o.items = o.all ? ms : ms.filter((m) => pick.includes(m.id));
+        const base = o.all ? memberItems(teamId, true) : ms.filter((m) => pick.includes(m.id)), rest = (a) => a.filter((x) => !base.some((b) => b.id === x.id));
+        // 이름으로 추가한 후보: 전부터 있던 후보 → 명단의 게스트·휴식회원 → 명단에 없는 사람 순으로 찾는다 (있던 후보의 표가 남게)
+        // 옛 화면이 보낸 요청에는 extra 가 없다 → 있던 것을 그대로 둔다
+        const kept = rest(was), guests = rest(ms);
+        o.extra = [];
+        if (Array.isArray(d.extra)) {
+          d.extra.forEach((s) => {
+            const name = clean(s, 20), k = pollKey(name), same = (x) => pollKey(x.name) === k && !o.extra.some((y) => y.id === x.id);
+            if (!k || o.extra.length >= 20) return;
+            const f = kept.find(same) || (base.concat(o.extra).some((x) => pollKey(x.name) === k) ? null : guests.find(same) || { id: uid('x'), name });
+            if (f) o.extra.push({ id: f.id, name: f.name });
+          });
+        } else if (old) o.extra = o.all ? kept : rest(q0.extra || []);
+        o.items = base.concat(o.extra);
         if (o.items.length < 2) throw new Error('후보를 두 명 이상 고르세요');
-        if (old) q0.items.forEach((x) => { if (!o.items.some((y) => y.id === x.id)) pollDropItem(o, x.id); });
+        if (old) was.forEach((x) => { if (!o.items.some((y) => y.id === x.id)) pollDropItem(o, x.id); });
       } else if (!old) {
         const seen = {};
         (Array.isArray(d.items) ? d.items : []).slice(0, POLL_ITEMS).forEach((x) => {

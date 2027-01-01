@@ -813,3 +813,13 @@ white-space:pre-wrap;line-height:22px;font-size:.84rem;color:#2b2f38}
 .ev-edit{background:#fffaf4;border:1.5px solid #ecd2b8;border-radius:12px;padding:10px;margin-top:10px}
 .day-box.ev-only{border:none;box-shadow:none;padding:0}
 .day-box.ev-only .ev-edit{margin-top:0}
+/* 참석 탭: 진행 중인 투표 안내 */
+.att .vn{padding:10px 14px}
+.vn-hd{display:flex;align-items:center;gap:6px;font-weight:800;font-size:.94rem}.vn-hd .i{color:var(--accent);width:1.15em;height:1.15em}
+.vn-p{margin-top:9px;padding-top:9px;border-top:1px solid #eceef2}
+.vn-tp{display:flex;align-items:center;gap:10px}.vn-tp .grow{min-width:0}.vn-tp .btn{flex:none}
+.vn-t{font-weight:700;font-size:.9rem;line-height:1.4;word-break:keep-all;overflow-wrap:anywhere}
+.vn-m{font-size:.76rem;color:var(--label);margin-top:1px}.vn-m b{color:var(--green)}.vn-m b.no{color:var(--error)}
+.vn-r{display:flex;align-items:baseline;gap:8px;font-size:.84rem;line-height:1.45;margin-top:4px}
+.vn-k{flex:none;font-size:.74rem;font-weight:700;color:var(--label)}.vn-n{flex:1;min-width:0;word-break:keep-all;overflow-wrap:anywhere}.vn-c{flex:none;font-weight:700}
+.vn-r.w .vn-k{color:var(--accent)}.vn-r.w .vn-n{font-weight:700}

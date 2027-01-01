@@ -1,7 +1,7 @@
 /* 나의 농구팀 — 화면 코드 (데이터는 data.js 의 Api 로만 주고받는다) */
 (function () {
   'use strict';
-  const VERSION = '0.10.0';
+  const VERSION = '0.11.0';
   const PRIVACY_URL = 'privacy.html';
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -585,6 +585,7 @@
   async function attendHtml(t) {
     const a = await Api.getAttendance(t.id);
     S.att = a;
+    const votes = voteCard(t, await Api.listPolls(t.id).catch(() => [])); // 투표를 못 받아도 참석 체크는 되게
     const p = t.my.profile;
     const chosen = S.cache.attPick && S.cache.attPick.team === t.id ? S.cache.attPick.days : (a.mine ? a.mine.days.slice() : []);
     const evs = S.cache.attPick && S.cache.attPick.team === t.id && S.cache.attPick.ev ? S.cache.attPick.ev : JSON.parse(JSON.stringify(a.myEvents || {}));
@@ -593,8 +594,8 @@
     // 접기·펼치기 상태 (팀을 바꾸면 처음 상태로)
     const ui = S.cache.attUi && S.cache.attUi.team === t.id ? S.cache.attUi : (S.cache.attUi = { team: t.id, notice: false, chat: false, sel: '', open: false, write: false });
     if (ui.sel && !t.days.concat(t.events || []).some((d) => d.id === ui.sel)) ui.sel = '';
-    if (t.opView) return '<div class="att">' + noticeBoard(t, ui) + countCard(t, a, ui) + chatCard(t, a, ui) + '</div>'; // 운영자 보기: 내 참석 체크 칸은 없음
-    return '<div class="att">' + noticeBoard(t, ui) + countCard(t, a, ui) + chatCard(t, a, ui) +
+    if (t.opView) return '<div class="att">' + noticeBoard(t, ui) + countCard(t, a, ui) + chatCard(t, a, ui) + votes + '</div>'; // 운영자 보기: 내 참석 체크 칸은 없음
+    return '<div class="att">' + noticeBoard(t, ui) + countCard(t, a, ui) + chatCard(t, a, ui) + votes +
       '<div class="card ckf' + (ui.open ? ' open' : '') + (a.mine ? '' : ' todo') + '" id="ckf"><button class="ckf-hd" data-act="attFold"><span class="ckf-ic">' + I.check + '</span><span><span class="ckf-t">이번 주 참석 체크</span>' +
       (a.mine ? '<span class="ckf-s">제출함 · <b>' + esc(voteText(t, a, shortDays)) + '</b> · 눌러서 수정</span>' : '<span class="ckf-s todo"><b>아직 안 했어요</b> · 눌러서 체크하기</span>') + '</span><span class="ckf-ar">▾</span></button>' +
       '<div class="ckf-body">' +
@@ -605,6 +606,21 @@
       dayBlock('none', '모두 불참', '이번 주는 참석이 어려워요.', chosen.includes('none'), false) +
       '<label class="f">한마디 (팀원에게만 보입니다)</label><textarea class="in" id="attCmt" maxlength="200" placeholder="예: 조금 늦어요">' + esc(S.cache.attCmt != null && S.cache.attCmtTeam === t.id ? S.cache.attCmt : (a.mine ? a.mine.comment : '')) + '</textarea>' +
       '<button class="btn block mt12" data-act="attSubmit">' + (a.mine ? '수정해서 제출' : '제출하기') + '</button>' + teamLinkCard(t, true) + '</div></div></div>';
+  }
+  /* ----- 진행 중인 투표 안내: 참여 인원·1~3위·내 참여 여부. 진행 중인 투표가 없으면 안 보임 ----- */
+  // 표를 받은 항목의 1~3위. 표 수가 같으면 한 줄에 묶는다(공동 순위)
+  function voteTop3(p) {
+    const got = p.items.filter((o) => o.n > 0), ns = [...new Set(got.map((o) => o.n))].sort((a, b) => b - a);
+    return ns.map((n) => ({ k: 1 + got.filter((o) => o.n > n).length, n, names: got.filter((o) => o.n === n).map((o) => o.name) })).filter((r) => r.k <= 3);
+  }
+  function voteCard(t, polls) {
+    const live = polls.filter((p) => !p.closed); if (!live.length) return '';
+    return '<div class="card vn"><div class="vn-hd">' + I.check + ' 진행 중인 투표 ' + live.length + '개</div>' + live.map((p) => {
+      const done = p.mine.length > 0;
+      return '<div class="vn-p"><div class="vn-tp"><div class="grow"><div class="vn-t">' + esc(p.title) + '</div><div class="vn-m">' + (p.count ? p.count + '명 참여' : '아직 투표한 사람이 없습니다') +
+        (t.opView ? '' : done ? ' · <b>투표함 ✓</b>' : ' · <b class="no">아직 투표 안 함</b>') + '</div></div><button class="btn sm' + (done || t.opView ? ' line' : '') + '" data-act="voteGo" data-id="' + esc(p.id) + '">' + (done || t.opView ? '보기' : '투표하기') + '</button></div>' +
+        voteTop3(p).map((r) => '<div class="vn-r' + (r.k === 1 ? ' w' : '') + '"><span class="vn-k">' + (r.names.length > 1 ? '공동 ' : '') + r.k + '위</span><span class="vn-n">' + esc(r.names.slice(0, 4).join(', ')) + (r.names.length > 4 ? ' 외 ' + (r.names.length - 4) : '') + '</span><span class="vn-c">' + r.n + '표</span></div>').join('') + '</div>';
+    }).join('') + '</div>';
   }
   /* ----- 회식·행사: 참석/불참 + 동반 인원 ----- */
   const EV_CNT = [['f', '가족'], ['c', '아이'], ['g', '게스트']];
